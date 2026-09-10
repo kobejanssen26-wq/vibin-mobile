@@ -1,7 +1,11 @@
 import type { ExpoConfig } from "expo/config";
 
 /**
- * VIBIN — iOS + Android app config.
+ * VIBIN app config.
+ *
+ * TARGET: Google Play (Android). The iOS block is kept minimal so `expo start`
+ * and Expo Go still work for local development, but no iOS build is produced or
+ * submitted. Removing the whole `ios` key later is safe.
  *
  * The app talks to the same backend as vibin.be. Override the API base for a
  * local Worker with EXPO_PUBLIC_API_BASE (e.g. http://192.168.x.x:8788/api).
@@ -25,42 +29,37 @@ const config: ExpoConfig = {
   assetBundlePatterns: ["**/*"],
   runtimeVersion: { policy: "appVersion" },
   updates: { fallbackToCacheTimeout: 0 },
-  ios: {
-    bundleIdentifier: "be.vibin.app",
-    buildNumber: "1",
-    supportsTablet: true,
-    associatedDomains: [`applinks:${WEB_ORIGIN.replace("https://", "")}`],
-    infoPlist: {
-      ITSAppUsesNonExemptEncryption: false,
-      NSLocationWhenInUseUsageDescription:
-        "VIBIN uses your location once to centre the activity radius on where you are. You can also type a city instead.",
-      NSCameraUsageDescription:
-        "Take a photo for your VIBIN profile.",
-      NSPhotoLibraryUsageDescription:
-        "Choose a photo for your VIBIN profile.",
-      NSCalendarsUsageDescription:
-        "Add a planned VIBIN activity to your calendar.",
-    },
-  },
+  // Minimal — kept only so Expo Go / `expo start` work in local dev.
+  ios: { bundleIdentifier: "be.vibin.app", supportsTablet: false },
   android: {
     package: "be.vibin.app",
     versionCode: 1,
-    adaptiveIcon: {
-      foregroundImage: "./assets/adaptive-icon.png",
-      backgroundColor: "#101426",
-    },
+    // Only what the app actually uses. INTERNET is implicit. No background
+    // location, no contacts, no ad ID.
     permissions: [
       "ACCESS_COARSE_LOCATION",
       "ACCESS_FINE_LOCATION",
       "CAMERA",
       "READ_CALENDAR",
       "WRITE_CALENDAR",
+      "POST_NOTIFICATIONS",
     ],
+    blockedPermissions: ["com.google.android.gms.permission.AD_ID"],
+    adaptiveIcon: {
+      foregroundImage: "./assets/adaptive-icon.png",
+      backgroundColor: "#101426",
+    },
+    // Android App Links: verified on install via
+    // https://vibin.be/.well-known/assetlinks.json (served by the Worker).
     intentFilters: [
       {
         action: "VIEW",
         autoVerify: true,
-        data: [{ scheme: "https", host: WEB_ORIGIN.replace("https://", "") }],
+        data: [
+          { scheme: "https", host: WEB_ORIGIN.replace("https://", ""), pathPrefix: "/join" },
+          { scheme: "https", host: WEB_ORIGIN.replace("https://", ""), pathPrefix: "/reset-password" },
+          { scheme: "https", host: WEB_ORIGIN.replace("https://", ""), pathPrefix: "/verify-email" },
+        ],
         category: ["BROWSABLE", "DEFAULT"],
       },
     ],

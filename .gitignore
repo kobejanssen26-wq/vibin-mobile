@@ -11,13 +11,15 @@ expo-env.d.ts
 /ios
 /android
 
-# build artifacts
+# build artifacts / signing
 *.jks
 *.p8
 *.p12
 *.key
 *.mobileprovision
 *.orig.*
+play-service-account.json
+google-services.json
 
 # env & secrets
 .env*.local
