@@ -59,6 +59,8 @@ export interface ActivityDTO {
   indoorOutdoor: "indoor" | "outdoor" | "both" | null;
   tags: string[];
   imageUrl: string | null;
+  imageSource: string | null;
+  imageAttribution: string | null;
   availabilityNote: string;
   lastVerifiedAt: number | null;
 }
@@ -78,6 +80,10 @@ export interface SwipeState {
   lastVoted: SwipeCard | null;
   currentProgress: { voted: number; total: number } | null;
   newMatch: MatchDTO | null;
+  hasMore: boolean;
+  swipedByYou: number;
+  filters: GroupSettingsDTO | null;
+  canChangeFilters: boolean;
   finished: boolean;
 }
 

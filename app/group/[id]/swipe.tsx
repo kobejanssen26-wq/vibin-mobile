@@ -8,45 +8,94 @@ import { SwipeCard, type SwipeDir } from "@/components/SwipeCard";
 import { Button, EmptyState, ErrorView, Loading, Text } from "@/components/ui";
 import { haptic } from "@/lib/haptics";
 import { colors, radius, shadow, space } from "@/theme";
-import type { MatchDTO, SwipeState } from "@/api/types";
+import type { MatchDTO, SwipeCard as SwipeCardT, SwipeState } from "@/api/types";
+
+const PREFETCH_AT = 8;
 
 export default function Swipe() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const r = useRouter();
-  const [state, setState] = useState<SwipeState | null>(null);
+  const [meta, setMeta] = useState<Omit<SwipeState, "queue"> | null>(null);
+  const [queue, setQueue] = useState<SwipeCardT[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [celebrate, setCelebrate] = useState<MatchDTO | null>(null);
-  const seen = useRef<Set<string>>(new Set());
 
-  const load = useCallback(async () => {
-    try {
-      const s = await api<SwipeState>(`/groups/${id}/swipe`);
-      setState(s);
-      if (s.newMatch && !seen.current.has(s.newMatch.id) && s.status !== "swiping") {
-        seen.current.add(s.newMatch.id);
-        setCelebrate(s.newMatch);
-        haptic.success();
-      }
-    } catch (e) {
-      setErr(e instanceof ApiError ? e.message : "Could not load swipe.");
-    } finally {
-      setLoading(false);
+  const seen = useRef<Set<string>>(new Set());
+  const votedLocally = useRef<Set<string>>(new Set());
+  const extending = useRef(false);
+  const initialised = useRef(false);
+
+  const applyServer = useCallback((s: SwipeState, replace: boolean) => {
+    const { queue: serverQueue, ...rest } = s;
+    setMeta(rest);
+    if (s.newMatch && !seen.current.has(s.newMatch.id) && s.status !== "swiping") {
+      seen.current.add(s.newMatch.id);
+      setCelebrate(s.newMatch);
+      haptic.success();
     }
-  }, [id]);
+    setQueue((prev) => {
+      if (replace || !initialised.current) {
+        initialised.current = true;
+        return serverQueue.filter((c) => !votedLocally.current.has(c.activity.id));
+      }
+      // poll / prefetch merge: keep local order, only append genuinely-new cards
+      const localIds = new Set(prev.map((c) => c.activity.id));
+      const added = serverQueue.filter(
+        (c) => !localIds.has(c.activity.id) && !votedLocally.current.has(c.activity.id),
+      );
+      return added.length ? [...prev, ...added] : prev;
+    });
+  }, []);
+
+  const load = useCallback(
+    async (replace = false) => {
+      try {
+        const s = await api<SwipeState>(`/groups/${id}/swipe`);
+        applyServer(s, replace);
+        setErr(null);
+      } catch (e) {
+        setErr(e instanceof ApiError ? e.message : "Could not load swipe.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [id, applyServer],
+  );
+
+  const extend = useCallback(async () => {
+    if (extending.current || !meta?.hasMore) return;
+    extending.current = true;
+    try {
+      const s = await api<SwipeState>(`/groups/${id}/swipe/extend`, {
+        method: "POST",
+        body: {},
+      });
+      applyServer(s, false);
+    } catch {
+      /* silent — next swipe retries */
+    } finally {
+      extending.current = false;
+    }
+  }, [id, meta?.hasMore, applyServer]);
 
   useEffect(() => {
-    void load();
-    const t = setInterval(load, 5000);
+    void load(true);
+    const t = setInterval(() => void load(false), 5000);
     return () => clearInterval(t);
   }, [load]);
 
+  useEffect(() => {
+    if (queue.length <= PREFETCH_AT && meta?.hasMore) void extend();
+  }, [queue.length, meta?.hasMore, extend]);
+
   const vote = async (dir: SwipeDir) => {
-    if (!state || busy || state.queue.length === 0) return;
-    const card = state.queue[0]!;
+    if (busy || queue.length === 0) return;
+    const card = queue[0]!;
     setBusy(true);
-    setState({ ...state, queue: state.queue.slice(1) }); // optimistic pop
+    votedLocally.current.add(card.activity.id);
+    setQueue((q) => q.slice(1));
     try {
       const res = await api<{ newMatch: MatchDTO | null }>(`/groups/${id}/swipe`, {
         method: "POST",
@@ -57,10 +106,14 @@ export default function Swipe() {
         setCelebrate(res.newMatch);
         haptic.success();
       }
-      await load();
+      // meta refreshes on the 5 s poll — no GET per swipe
+      setMeta((m) =>
+        m ? { ...m, swipedByYou: m.swipedByYou + 1, lastVoted: card } : m,
+      );
     } catch (e) {
+      votedLocally.current.delete(card.activity.id);
       setErr(e instanceof ApiError ? e.message : "Vote failed.");
-      await load();
+      await load(true);
     } finally {
       setBusy(false);
     }
@@ -69,9 +122,13 @@ export default function Swipe() {
   const undo = async () => {
     setBusy(true);
     try {
-      await api(`/groups/${id}/swipe/undo`, { method: "POST", body: {} });
+      const res = await api<{ undoneActivityId: string }>(
+        `/groups/${id}/swipe/undo`,
+        { method: "POST", body: {} },
+      );
+      votedLocally.current.delete(res.undoneActivityId);
       haptic.impactLight();
-      await load();
+      await load(true);
     } catch {
       // nothing to undo
     } finally {
@@ -79,12 +136,23 @@ export default function Swipe() {
     }
   };
 
-  if (loading && !state) return <Wrap><Loading label="Loading cards…" /></Wrap>;
-  if (err && !state) return <Wrap><ErrorView message={err} onRetry={load} /></Wrap>;
-  if (!state) return null;
+  if (loading && !meta)
+    return (
+      <Wrap>
+        <Loading label="Loading cards…" />
+      </Wrap>
+    );
+  if (err && !meta)
+    return (
+      <Wrap>
+        <ErrorView message={err} onRetry={() => load(true)} />
+      </Wrap>
+    );
+  if (!meta) return null;
 
-  const done = state.queue.length === 0;
-  const [top, next] = state.queue;
+  const [top, next] = queue;
+  const waitingForMore = queue.length === 0 && meta.hasMore;
+  const trulyDone = queue.length === 0 && !meta.hasMore;
 
   return (
     <Wrap>
@@ -92,49 +160,123 @@ export default function Swipe() {
         <Pressable onPress={() => r.back()} hitSlop={12}>
           <Text style={{ fontWeight: "700", color: colors.navy[500] }}>‹ Group</Text>
         </Pressable>
-        {state.currentProgress && state.currentProgress.total > 1 ? (
+        {meta.currentProgress && meta.currentProgress.total > 1 ? (
           <View style={s.progress}>
             <Text style={{ fontSize: 12, fontWeight: "700", color: colors.navy.DEFAULT }}>
-              {state.currentProgress.voted}/{state.currentProgress.total} in
+              {meta.currentProgress.voted}/{meta.currentProgress.total} in
             </Text>
           </View>
-        ) : <View />}
+        ) : (
+          <View />
+        )}
       </View>
 
-      {done ? (
+      {meta.filters ? (
+        <Pressable
+          disabled={!meta.canChangeFilters}
+          onPress={() => r.push(`/group/${id}/configure`)}
+          style={s.filterBar}
+        >
+          <Text style={{ fontSize: 12, fontWeight: "700", color: colors.navy.DEFAULT }}>
+            {meta.filters.allActivities
+              ? "All activities"
+              : meta.filters.categories.length === 1
+                ? cap(meta.filters.categories[0]!)
+                : `${meta.filters.categories.length} categories`}
+            {meta.filters.locationLabel
+              ? ` · ${meta.filters.locationLabel} ${meta.filters.radiusKm}km`
+              : ""}
+            {meta.filters.budgetBand !== "any" ? ` · ${meta.filters.budgetBand}` : ""}
+          </Text>
+          {meta.canChangeFilters ? (
+            <Text style={{ fontSize: 12, fontWeight: "700", color: colors.brand[500] }}>
+              Change ›
+            </Text>
+          ) : null}
+        </Pressable>
+      ) : null}
+
+      {trulyDone ? (
         <EmptyState
-          emoji={state.status === "planned" ? "🎉" : state.status === "date_matching" ? "📅" : "✓"}
+          emoji={
+            meta.status === "planned" ? "🎉" : meta.status === "date_matching" ? "📅" : "✓"
+          }
           title={
-            state.status === "date_matching" ? "Time to pick a date"
-            : state.status === "planned" ? "You've got a plan"
-            : "All caught up"
+            meta.status === "date_matching"
+              ? "Time to pick a date"
+              : meta.status === "planned"
+                ? "You've got a plan"
+                : "That's everything for now"
           }
           message={
-            state.status === "date_matching" ? "Everyone matched an activity. Now vote on when to go."
-            : state.status === "planned" ? "The plan has everything: place, time, price and the booking link."
-            : "You've voted on every card. Waiting on the others, or widen the filters."
+            meta.status === "date_matching"
+              ? "Everyone matched an activity. Now vote on when to go."
+              : meta.status === "planned"
+                ? "The plan has everything: place, time, price and the booking link."
+                : meta.canChangeFilters
+                  ? "You've seen every activity that fits. Widen the radius or change the category for more."
+                  : "You've seen every activity that fits these filters."
           }
           action={
-            state.status === "date_matching" ? <Button title="Vote on dates" onPress={() => r.replace(`/group/${id}/date`)} />
-            : state.status === "planned" ? <Button title="View the plan" onPress={() => r.replace(`/group/${id}/plan`)} />
-            : <Button title="Back to group" kind="outline" onPress={() => r.back()} />
+            meta.status === "date_matching" ? (
+              <Button title="Vote on dates" onPress={() => r.replace(`/group/${id}/date`)} />
+            ) : meta.status === "planned" ? (
+              <Button title="View the plan" onPress={() => r.replace(`/group/${id}/plan`)} />
+            ) : meta.canChangeFilters ? (
+              <Button title="Change filters" onPress={() => r.push(`/group/${id}/configure`)} />
+            ) : (
+              <Button title="Back to group" kind="outline" onPress={() => r.back()} />
+            )
           }
         />
+      ) : waitingForMore ? (
+        <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+          <Loading label="Loading more…" />
+        </View>
       ) : (
         <>
           <View style={s.stack}>
-            {next ? <SwipeCard key={next.activity.id} activity={next.activity} interactive={false} behind /> : null}
-            {top ? <SwipeCard key={top.activity.id} activity={top.activity} onSwipe={vote} /> : null}
+            {next ? (
+              <SwipeCard
+                key={next.activity.id}
+                activity={next.activity}
+                interactive={false}
+                behind
+              />
+            ) : null}
+            {top ? (
+              <SwipeCard key={top.activity.id} activity={top.activity} onSwipe={vote} />
+            ) : null}
           </View>
 
           <View style={s.controls}>
-            <RoundBtn label="Pass" tone="pass" big onPress={() => vote("nope")} disabled={busy}>✕</RoundBtn>
-            <RoundBtn label="Undo" tone="plain" onPress={undo} disabled={busy || !state.lastVoted}>↺</RoundBtn>
-            <RoundBtn label="Love it" tone="lime" onPress={() => vote("superlike")} disabled={busy}>★</RoundBtn>
-            <RoundBtn label="Yes" tone="like" big onPress={() => vote("like")} disabled={busy}>♥</RoundBtn>
+            <RoundBtn label="Pass" tone="pass" big onPress={() => vote("nope")} disabled={busy}>
+              ✕
+            </RoundBtn>
+            <RoundBtn
+              label="Undo"
+              tone="plain"
+              onPress={undo}
+              disabled={busy || !meta.lastVoted}
+            >
+              ↺
+            </RoundBtn>
+            <RoundBtn
+              label="Love it"
+              tone="lime"
+              onPress={() => vote("superlike")}
+              disabled={busy}
+            >
+              ★
+            </RoundBtn>
+            <RoundBtn label="Yes" tone="like" big onPress={() => vote("like")} disabled={busy}>
+              ♥
+            </RoundBtn>
           </View>
           <Text variant="muted" style={{ textAlign: "center", fontSize: 12 }}>
-            {state.queue.length} card{state.queue.length === 1 ? "" : "s"} left · drag or tap
+            {meta.swipedByYou > 0 ? `${meta.swipedByYou} swiped · ` : ""}
+            {queue.length}
+            {meta.hasMore ? "+" : ""} to go · drag or tap
           </Text>
         </>
       )}
@@ -142,15 +284,37 @@ export default function Swipe() {
       {celebrate ? (
         <Animated.View entering={FadeIn} style={s.overlay}>
           <Animated.View entering={ZoomIn.springify()} style={s.matchCard}>
-            <Text style={{ color: colors.lime[400], fontWeight: "800", letterSpacing: 2 }}>IT'S A MATCH</Text>
-            <Text style={{ color: "#fff", fontSize: 24, fontWeight: "800", textAlign: "center", marginTop: space(2) }}>
+            <Text style={{ color: colors.lime[400], fontWeight: "800", letterSpacing: 2 }}>
+              IT'S A MATCH
+            </Text>
+            <Text
+              style={{
+                color: "#fff",
+                fontSize: 24,
+                fontWeight: "800",
+                textAlign: "center",
+                marginTop: space(2),
+              }}
+            >
               {celebrate.activity.title}
             </Text>
-            <Text style={{ color: "rgba(255,255,255,0.75)", marginTop: space(1), textAlign: "center" }}>
+            <Text
+              style={{
+                color: "rgba(255,255,255,0.75)",
+                marginTop: space(1),
+                textAlign: "center",
+              }}
+            >
               The whole group wants to do this.
             </Text>
             <Button
-              title={celebrate.status === "complete" ? "See the plan" : celebrate.needsDateMatch ? "Pick a date" : "Nice"}
+              title={
+                celebrate.status === "complete"
+                  ? "See the plan"
+                  : celebrate.needsDateMatch
+                    ? "Pick a date"
+                    : "Nice"
+              }
               kind="lime"
               style={{ marginTop: space(5), alignSelf: "stretch" }}
               onPress={() => {
@@ -158,7 +322,7 @@ export default function Swipe() {
                 setCelebrate(null);
                 if (m.status === "complete") r.replace(`/group/${id}/plan`);
                 else if (m.needsDateMatch) r.replace(`/group/${id}/date`);
-                else void load();
+                else void load(false);
               }}
             />
           </Animated.View>
@@ -168,9 +332,16 @@ export default function Swipe() {
   );
 }
 
+function cap(x: string): string {
+  return x.replace(/_/g, " ").replace(/^\w/, (m) => m.toUpperCase());
+}
+
 function Wrap({ children }: { children: React.ReactNode }) {
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.paper.DEFAULT, padding: space(4) }} edges={["top", "bottom"]}>
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: colors.paper.DEFAULT, padding: space(4) }}
+      edges={["top", "bottom"]}
+    >
       {children}
     </SafeAreaView>
   );
@@ -178,19 +349,44 @@ function Wrap({ children }: { children: React.ReactNode }) {
 
 type Tone = "pass" | "like" | "lime" | "plain";
 function RoundBtn({
-  children, label, onPress, disabled, tone, big,
+  children,
+  label,
+  onPress,
+  disabled,
+  tone,
+  big,
 }: {
-  children: React.ReactNode; label: string; onPress: () => void; disabled?: boolean; tone: Tone; big?: boolean;
+  children: React.ReactNode;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  tone: Tone;
+  big?: boolean;
 }) {
   const size = big ? 64 : 48;
-  const bg = { pass: "#fff", like: colors.brand[500], lime: colors.lime[400], plain: "#fff" }[tone];
-  const fg = { pass: colors.navy.DEFAULT, like: "#fff", lime: colors.navy.DEFAULT, plain: colors.navy[400] }[tone];
+  const bg = { pass: "#fff", like: colors.brand[500], lime: colors.lime[400], plain: "#fff" }[
+    tone
+  ];
+  const fg = {
+    pass: colors.navy.DEFAULT,
+    like: "#fff",
+    lime: colors.navy.DEFAULT,
+    plain: colors.navy[400],
+  }[tone];
   return (
     <Pressable
       accessibilityLabel={label}
       onPress={disabled ? undefined : onPress}
       style={({ pressed }) => [
-        { width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: "center", justifyContent: "center", ...shadow.card },
+        {
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: bg,
+          alignItems: "center",
+          justifyContent: "center",
+          ...shadow.card,
+        },
         pressed && { transform: [{ scale: 0.9 }] },
         disabled && { opacity: 0.4 },
       ]}
@@ -201,11 +397,52 @@ function RoundBtn({
 }
 
 const s = StyleSheet.create({
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: space(3), minHeight: 32 },
-  progress: { backgroundColor: colors.paper.soft, borderRadius: radius.pill, paddingHorizontal: space(3), paddingVertical: space(1.5) },
-  stack: { flex: 1, alignSelf: "center", width: "100%", maxWidth: 420, aspectRatio: 3 / 4.1, marginBottom: space(4) },
-  controls: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space(4), marginBottom: space(3) },
-  overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(16,20,38,0.72)", alignItems: "center", justifyContent: "center", padding: space(6) },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: space(3),
+    minHeight: 32,
+  },
+  progress: {
+    backgroundColor: colors.paper.soft,
+    borderRadius: radius.pill,
+    paddingHorizontal: space(3),
+    paddingVertical: space(1.5),
+  },
+  filterBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space(2),
+    backgroundColor: colors.paper.soft,
+    borderRadius: radius.pill,
+    paddingHorizontal: space(3),
+    paddingVertical: space(2),
+    marginBottom: space(3),
+  },
+  stack: {
+    flex: 1,
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: 420,
+    aspectRatio: 3 / 4.1,
+    marginBottom: space(4),
+  },
+  controls: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: space(4),
+    marginBottom: space(3),
+  },
+  overlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(16,20,38,0.72)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: space(6),
+  },
   matchCard: {
     backgroundColor: colors.navy.DEFAULT,
     borderRadius: radius.xl,

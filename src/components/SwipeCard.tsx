@@ -113,6 +113,13 @@ export function SwipeCard({
               {a.categoryIcon}  {a.categoryLabel}
             </Text>
           </View>
+          {a.imageUrl && a.imageAttribution ? (
+            <View style={s.credit} pointerEvents="none">
+              <Text numberOfLines={1} style={s.creditText}>
+                {a.imageAttribution}
+              </Text>
+            </View>
+          ) : null}
 
           <Animated.View style={[s.stamp, s.stampLike, likeStyle]}>
             <Text style={[s.stampText, { color: colors.brand[500] }]}>YES</Text>
@@ -206,6 +213,17 @@ const s = StyleSheet.create({
     paddingVertical: space(1.5),
   },
   mediaText: { position: "absolute", left: space(4), right: space(4), bottom: space(3) },
+  credit: {
+    position: "absolute",
+    right: space(2),
+    top: space(2),
+    maxWidth: "62%",
+    backgroundColor: "rgba(11,17,32,0.45)",
+    borderRadius: radius.sm,
+    paddingHorizontal: space(1.5),
+    paddingVertical: space(0.5),
+  },
+  creditText: { color: "rgba(255,255,255,0.8)", fontSize: 10, fontWeight: "500" },
   stamp: {
     position: "absolute",
     top: space(6),
