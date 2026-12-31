@@ -48,4 +48,4 @@ Eenmalig ook:
 Apple weigert soms apps die "alleen een website" zijn (regel 4.2). De meldingen, delen en links helpen daartegen,
 maar er is geen garantie.
 
-Winkelteksten: `store/play-listing.md`.
+Winkelteksten: `store/winkelteksten.md` (Nederlands, Apple en Google) en `store/play-listing.md` (Engels).
