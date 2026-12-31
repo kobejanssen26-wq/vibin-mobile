@@ -73,7 +73,7 @@ Declare exactly what the app does:
 |---|---|---|---|---|
 | Email address | Yes | No | Account management | Required |
 | Name (display name) | Yes | No (shown only to your own group members) | App functionality | Required |
-| Approx. location (city/postcode you type, or one-time device location) | Yes | No | App functionality (activity radius) | Optional |
+| Approx. location (city/postcode you type) | Yes | No | App functionality (activity radius) | Optional |
 | User content (chat messages, group names, votes) | Yes | No | App functionality | Required |
 | App interactions / product analytics | Yes | No | Analytics (first-party only) | Not user-toggleable |
 | Device / push token | Yes | No | Push notifications | Optional (grant push permission) |
@@ -82,7 +82,7 @@ Declare exactly what the app does:
 - **No data is sold.**
 - **No third-party advertising SDKs**, no Ad ID (the app blocks `AD_ID`).
 - Data is encrypted in transit (HTTPS). Users can export or delete their
-  account from the web app (Profile & settings).
+  account in the app (Profile & settings).
 - Account deletion request URL: `https://vibin.be/settings`
 
 ## App access (for review)
@@ -104,7 +104,7 @@ Play needs 2–8 phone screenshots (min 320px, 16:9 or 9:16). Take them from the
 real app — do NOT mock them:
 
 ```
-npx expo start            # open on an Android device / emulator
+# install the preview build (eas build --profile preview) on an Android phone
 # capture: Groups list · Set the vibe · Swipe card · It's a match ·
 #          The plan · Group chat
 ```

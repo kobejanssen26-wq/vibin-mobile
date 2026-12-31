@@ -1,16 +1,8 @@
-# VIBIN mobile — working agreement
+# VIBIN app — working agreement
 
-Expo/React Native app (iOS + Android target, Android-only submission path per
-`d450fe8`) against the same backend as the `mingo-1.2` website repo.
+The owner is not technical: short, plain answers.
 
-## Standing policy
+This app shows the website vibin.be (repo `Vibin`) inside a phone app for iOS and Android. Features belong on the
+website; only what the phone itself must do belongs here. The older hand-built native app is in the git history.
 
-Same as the website repo: commit and push finished, verified changes to GitHub
-automatically, without asking each time.
-
-`git push origin master` → https://github.com/kobejanssen26-wq/vibin-mobile.git
-
-**Difference from the website:** there is no "deploy to production" equivalent here.
-Shipping a real update means an EAS build and a Google Play submission — a manual,
-multi-day process with review, not something to trigger automatically. Auto-push to
-GitHub; only build/submit to the store when explicitly asked.
+Commit and push finished, verified changes without asking. Building for or submitting to a store (EAS) only when asked.
