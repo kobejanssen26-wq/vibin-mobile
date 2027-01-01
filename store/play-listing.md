@@ -83,7 +83,9 @@ Declare exactly what the app does:
 - **No third-party advertising SDKs**, no Ad ID (the app blocks `AD_ID`).
 - Data is encrypted in transit (HTTPS). Users can export or delete their
   account in the app (Profile & settings).
-- Account deletion request URL: `https://vibin.be/settings`
+- Account deletion request URL: `https://vibin.be/privacy#rechten` (a public page: it explains how to delete your account, in the app or by e-mail,
+  and works without signing in, which Google Play asks for)
+- User-generated content (the group chat): every message has **Report** and **Block** in the app; the rules are at `https://vibin.be/terms#regels`.
 
 ## App access (for review)
 

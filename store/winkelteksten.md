@@ -61,6 +61,8 @@ Maak op vibin.be een testaccount en vul e-mail en wachtwoord in bij "App Review"
 ```
 Sign in with the account below. Create a group, choose "Set the vibe", start swiping and press Yes.
 A group of one matches on the first Yes. Account deletion: Profile & settings > Delete account.
+Chat safety: every message in the group chat has "Report" and "Block"; blocked people are listed under Profile & settings.
+Rules and moderation: vibin.be/terms (sections 4 and 5).
 ```
 
 ## Schermafbeeldingen (nog te maken)
